@@ -1,0 +1,11 @@
+# 本地私有数据：真实题库解析补丁，不上传到公开仓库
+解析补丁-马原与近代史.json
+
+# 系统与编辑器临时文件
+Thumbs.db
+desktop.ini
+.DS_Store
+*.log
+*.tmp
+.vscode/
+.idea/

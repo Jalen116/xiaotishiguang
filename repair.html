@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>修复更新 · 肖题拾光</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; display: grid; place-items: center;
+      background: #f4f6fb; color: #172033;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif;
+      padding: 24px;
+    }
+    .card {
+      width: 100%; max-width: 420px; background: #fff; border-radius: 22px;
+      padding: 32px 26px; text-align: center; box-shadow: 0 18px 44px rgba(23, 42, 84, 0.13);
+    }
+    .logo {
+      width: 58px; height: 58px; margin: 0 auto 16px; border-radius: 18px;
+      display: block; object-fit: cover;
+    }
+    h1 { margin: 0 0 8px; font-size: 20px; }
+    p { margin: 0; color: #66718a; font-size: 14px; line-height: 1.7; }
+    button {
+      margin-top: 20px; width: 100%; padding: 12px 16px; border: 0; border-radius: 12px;
+      background: #245ee8; color: #fff; font-size: 15px; font-weight: 600; cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <img class="logo" src="icons/brand-mark.png?v=57" alt="肖题拾光">
+    <h1>正在修复更新</h1>
+    <p id="msg">正在清理旧缓存，请稍候…</p>
+    <button id="go" hidden>重新打开应用</button>
+  </div>
+  <script>
+    (async function () {
+      const msg = document.getElementById('msg');
+      const go = document.getElementById('go');
+      const target = './?v=' + Date.now() + '#/home';
+      go.onclick = function () { location.replace(target); };
+      try {
+        if ('serviceWorker' in navigator) {
+          const regs = await navigator.serviceWorker.getRegistrations();
+          await Promise.all(regs.map(function (r) { return r.unregister(); }));
+        }
+        if (window.caches) {
+          const keys = await caches.keys();
+          await Promise.all(keys.map(function (k) { return caches.delete(k); }));
+        }
+        msg.textContent = '修复完成，正在打开最新版本…';
+        setTimeout(function () { location.replace(target); }, 500);
+      } catch (e) {
+        msg.textContent = '自动修复失败，请点击下面按钮重新打开。';
+        go.hidden = false;
+      }
+    })();
+  </script>
+</body>
+</html>

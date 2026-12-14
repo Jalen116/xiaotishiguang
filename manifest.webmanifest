@@ -1,0 +1,22 @@
+{
+  "name": "肖题拾光",
+  "short_name": "肖题拾光",
+  "description": "导入题库，答题模式与背题模式双模式学习，自动整理题目与详细解析。",
+  "lang": "zh-CN",
+  "start_url": "./index.html#/home",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#f4f6fb",
+  "theme_color": "#245ee8",
+  "categories": ["education", "productivity"],
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "顺序练习", "url": "./index.html#/home" },
+    { "name": "错题本", "url": "./index.html#/wrong" }
+  ]
+}
