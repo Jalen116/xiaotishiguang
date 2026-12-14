@@ -373,3 +373,11 @@ OCR 无法保证 100% 准确，常见于数字、年份、形近字和表格。�
 - AI 助手使用 OpenAI 兼容的 `POST /chat/completions`，优先经本地服务 `/api/ai` 代理，浏览器直连作为后备；请求超时 120 秒，错误会转换为可读提示。
 
 版本：1.7.0
+
+---
+
+## 许可证
+
+本项目以 [MIT License](LICENSE) 开源：可以自由使用、修改、分发，也可以商用，保留版权声明即可。
+
+示例题库、第三方依赖（pdf.js、Tesseract.js、SheetJS、Liberation 字体等）各自遵循其原有许可证，详见 `vendor/` 下对应的 LICENSE 文件。
