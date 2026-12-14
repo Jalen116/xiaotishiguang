@@ -4,6 +4,8 @@
 
 > 所有题库和学习记录默认只保存在当前设备的浏览器里，不上传服务器；只有在你主动启用 AI 助手并提问时，当前题目的内容才会发送给你配置的 AI 服务。
 
+> 源码仓库：<https://github.com/Jalen116/xiaotishiguang>（公开）。可以下载 ZIP 或 `git clone https://github.com/Jalen116/xiaotishiguang.git` 获取完整程序。仓库不包含个人题库和解析补丁，导入自己的题库即可使用。
+
 ---
 
 ## 功能
