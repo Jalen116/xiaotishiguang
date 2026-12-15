@@ -420,7 +420,7 @@
       stats: { done: 0, ok: 0 },
       results: {},
       failedIds: [],
-      title: isWrongMode ? '错题重刷' : '重做本次错题'
+      title: (s.mode === 'redo' && s.title) || (isWrongMode ? '错题重刷' : '重做本次错题')
     };
     if (location.hash !== '#/practice') location.hash = '#/practice';
     App.render();

@@ -117,6 +117,160 @@
     return DB.set('exam:' + S.exam.bankId, S.exam).catch(function () {});
   }
 
+  /* ========================= 多套试卷 ========================= */
+
+  function papersOf() {
+    if (!S.papers || !S.bank || S.papers.bankId !== S.bank.id) return null;
+    return S.papers;
+  }
+
+  function savePapers() {
+    if (!S.papers) return Promise.resolve();
+    return DB.set('papers:' + S.papers.bankId, S.papers).catch(function () {});
+  }
+
+  function poolOf(type) {
+    if (!S.bank || !S.bank.questions) return [];
+    return S.bank.questions.filter(function (q) { return q.type === type; });
+  }
+
+  /* 错频：错题本次数优先，其次是答错次数、错误率、作答次数 */
+  function wrongStat(id) {
+    const p = S.progress || {};
+    const w = (p.wrong && p.wrong[id]) || null;
+    const a = (p.attempts && p.attempts[id]) || null;
+    const wrongN = w ? (Number(w.count) || 0) : 0;
+    const attN = a ? (Number(a.n) || 0) : 0;
+    const okN = a ? (Number(a.ok) || 0) : 0;
+    const errN = Math.max(0, attN - okN);
+    const rate = attN ? errN / attN : 0;
+    return { wrongN: wrongN, attN: attN, errN: errN, rate: rate };
+  }
+
+  /* 按错频从高到低取题，excludeIds 里的题不再返回 */
+  function topWrong(type, excludeIds) {
+    const ex = excludeIds || {};
+    const list = poolOf(type).filter(function (q) { return !ex[q.id]; });
+    App.shuffle(list);
+    return list.map(function (q) { return { q: q, s: wrongStat(q.id) }; })
+      .sort(function (a, b) {
+        if (b.s.wrongN !== a.s.wrongN) return b.s.wrongN - a.s.wrongN;
+        if (b.s.errN !== a.s.errN) return b.s.errN - a.s.errN;
+        if (b.s.rate !== a.s.rate) return b.s.rate - a.s.rate;
+        return b.s.attN - a.s.attN;
+      })
+      .map(function (x) { return x.q; });
+  }
+
+  /* 按当前设置估算：能出几套完整卷、还剩多少题 */
+  function planEstimate(config) {
+    const active = config.filter(function (c) { return c.count > 0; });
+    if (!active.length) return { sets: 0, leftover: 0 };
+    let full = Infinity;
+    active.forEach(function (c) {
+      const avail = availableOf(c.type);
+      full = Math.min(full, Math.floor(avail / c.count));
+    });
+    if (!isFinite(full)) full = 0;
+    let leftover = 0;
+    active.forEach(function (c) {
+      leftover += Math.max(0, availableOf(c.type) - full * c.count);
+    });
+    return { sets: full, leftover: leftover };
+  }
+
+  function makeSet(no, ids, points, filled, types) {
+    return {
+      no: no,
+      ids: ids,
+      points: points,
+      types: types || {},
+      filled: filled || 0,
+      status: 'pending',
+      attempts: 0,
+      wrongIds: [],
+      blankIds: [],
+      lastAt: 0,
+      exam: null
+    };
+  }
+
+  /* 生成整套试卷：完整卷之间不重复；余题凑最后一套，缺的用错频最高的题补 */
+  function buildPlan(config, durationMin, passPct) {
+    const active = config.filter(function (c) { return c.count > 0 && availableOf(c.type) > 0; });
+    if (!active.length) return null;
+    const pools = {};
+    active.forEach(function (c) { pools[c.type] = App.shuffle(poolOf(c.type)); });
+
+    let full = Infinity;
+    active.forEach(function (c) { full = Math.min(full, Math.floor(pools[c.type].length / c.count)); });
+    if (!isFinite(full)) full = 0;
+
+    const sets = [];
+    for (let i = 0; i < full; i++) {
+      const ids = [];
+      const points = {};
+      const types = {};
+      active.forEach(function (c) {
+        pools[c.type].slice(i * c.count, (i + 1) * c.count).forEach(function (q) {
+          ids.push(q.id);
+          points[q.id] = c.score;
+          types[q.id] = c.type;
+        });
+      });
+      sets.push(makeSet(sets.length + 1, ids, points, 0, types));
+    }
+
+    const leftover = {};
+    let leftoverN = 0;
+    active.forEach(function (c) {
+      leftover[c.type] = pools[c.type].slice(full * c.count);
+      leftoverN += leftover[c.type].length;
+    });
+
+    /* 还有零散题，或题量连一套完整卷都凑不够：用错频高的题补齐 */
+    if (leftoverN > 0 || full === 0) {
+      const ids = [];
+      const points = {};
+      const types = {};
+      let filled = 0;
+      active.forEach(function (c) {
+        const chosen = [];
+        const used = {};
+        leftover[c.type].forEach(function (q) {
+          if (chosen.length >= c.count) return;
+          chosen.push(q);
+          used[q.id] = true;
+        });
+        if (chosen.length < c.count) {
+          const ranked = topWrong(c.type, used);
+          for (let j = 0; j < ranked.length && chosen.length < c.count; j++) {
+            chosen.push(ranked[j]);
+            used[ranked[j].id] = true;
+            filled++;
+          }
+        }
+        chosen.forEach(function (q) {
+          ids.push(q.id);
+          points[q.id] = c.score;
+          types[q.id] = c.type;
+        });
+      });
+      if (ids.length) sets.push(makeSet(sets.length + 1, ids, points, filled, types));
+    }
+
+    return {
+      v: 1,
+      bankId: S.bank.id,
+      bankName: S.bank.name,
+      createdAt: Date.now(),
+      config: config,
+      durationMin: durationMin,
+      passPct: passPct,
+      sets: sets
+    };
+  }
+
   /* ========================= 全屏 ========================= */
 
   function fullscreenSupported() {
@@ -337,6 +491,43 @@
     await DB.set('exam:' + e.bankId, e).catch(function () {});
     App.saveProgress(true);
 
+    /* 把本套成绩、错题和逐题作答一起写回试卷列表，按套保留 */
+    const plan = papersOf();
+    if (plan && e.setNo) {
+      const set = plan.sets.find(function (x) { return x.no === e.setNo; });
+      if (set) {
+        const wrongIds = [];
+        const blankIds = [];
+        e.ids.forEach(function (id) {
+          const q = S.qmap[id];
+          if (!q) return;
+          const a = e.answers[id] || [];
+          if (!a.length) { blankIds.push(id); return; }
+          if (!isCorrect(q, a)) wrongIds.push(id);
+        });
+        set.status = 'done';
+        set.attempts = (set.attempts || 0) + 1;
+        set.wrongIds = wrongIds;
+        set.blankIds = blankIds;
+        set.lastAt = e.result.submittedAt;
+        set.exam = {
+          bankId: e.bankId,
+          bankName: e.bankName,
+          setNo: e.setNo,
+          ids: e.ids.slice(),
+          points: Object.assign({}, e.points),
+          answers: JSON.parse(JSON.stringify(e.answers)),
+          result: Object.assign({}, e.result),
+          config: e.config,
+          passPct: e.passPct,
+          durationMin: e.durationMin,
+          startedAt: e.startedAt
+        };
+        await savePapers();
+      }
+      S.examViewSet = e.setNo;
+    }
+
     if (silent) return;
     exitFullscreen();
     App.closeModal();
@@ -353,8 +544,12 @@
 
   function lastConfig(type) {
     const avail = availableOf(type);
-    if (S.exam && Array.isArray(S.exam.config)) {
-      const c = S.exam.config.find(function (x) { return x.type === type; });
+    const p = papersOf();
+    const source = (S.exam && Array.isArray(S.exam.config))
+      ? S.exam.config
+      : (p && Array.isArray(p.config) ? p.config : null);
+    if (source) {
+      const c = source.find(function (x) { return x.type === type; });
       if (c && c.count != null) {
         return {
           count: Math.max(0, Math.min(Number(c.count) || 0, avail)),
@@ -366,17 +561,21 @@
   }
 
   function lastDuration() {
+    const p = papersOf();
     const v = S.exam && Number(S.exam.durationMin);
-    return v > 0 ? Math.round(v) : DEFAULT_DURATION;
+    if (v > 0) return Math.round(v);
+    return p && Number(p.durationMin) > 0 ? Math.round(p.durationMin) : DEFAULT_DURATION;
   }
 
   function lastPass() {
+    const p = papersOf();
     const v = S.exam && Number(S.exam.passPct);
-    return v > 0 ? Math.round(v) : DEFAULT_PASS;
+    if (v > 0) return Math.round(v);
+    return p && Number(p.passPct) > 0 ? Math.round(p.passPct) : DEFAULT_PASS;
   }
 
-  function startExamFromForm() {
-    if (!S.bank) { App.toast('请先导入题库'); return; }
+  function readExamForm() {
+    if (!S.bank) { App.toast('请先导入题库'); return null; }
     const rows = EXAM_TYPES.filter(function (t) { return availableOf(t) > 0; });
     const config = [];
     let totalCount = 0;
@@ -391,19 +590,19 @@
       if (!isFinite(count) || count < 0) {
         App.toast('请输入有效的' + TYPE_NAMES[type] + '数量');
         countEl.focus();
-        return;
+        return null;
       }
       if (count > avail) {
         App.toast(TYPE_NAMES[type] + '数量不能超过题库的 ' + avail + ' 道');
         countEl.focus();
-        return;
+        return null;
       }
       const score = parseFloat(scoreEl.value);
       if (count > 0) {
         if (!(score > 0)) {
           App.toast('请输入有效的' + TYPE_NAMES[type] + '每题分值');
           scoreEl.focus();
-          return;
+          return null;
         }
         totalCount += count;
       }
@@ -416,36 +615,46 @@
     }
     if (!totalCount) {
       App.toast('请至少设置一种题型的抽题数量');
-      return;
+      return null;
     }
     const durationEl = document.getElementById('exam-duration');
     const passEl = document.getElementById('exam-pass');
-    const duration = clampInt(durationEl ? durationEl.value : DEFAULT_DURATION, 1, 300);
-    const passPct = clampInt(passEl ? passEl.value : DEFAULT_PASS, 1, 100);
+    return {
+      config: config,
+      duration: clampInt(durationEl ? durationEl.value : DEFAULT_DURATION, 1, 300),
+      passPct: clampInt(passEl ? passEl.value : DEFAULT_PASS, 1, 100)
+    };
+  }
 
-    const picked = [];
-    config.forEach(function (c) {
-      const pool = S.bank.questions.filter(function (q) { return q.type === c.type; });
-      App.shuffle(pool).slice(0, c.count).forEach(function (q) {
-        picked.push({ q: q, score: c.score });
-      });
-    });
-    if (!picked.length) { App.toast('抽题失败，请检查题库'); return; }
-
+  function startSet(no) {
+    const p = papersOf();
+    if (!p) { App.toast('请先生成试卷'); return; }
+    if (S.exam && S.exam.status === 'running') { App.toast('已有考试正在进行中'); return; }
+    const set = p.sets.find(function (x) { return x.no === Number(no); });
+    if (!set) { App.toast('试卷不存在，请重新生成'); return; }
+    const ids = set.ids.filter(function (id) { return !!S.qmap[id]; });
+    if (!ids.length) { App.toast('题目已变化，请重新生成试卷'); return; }
+    if (ids.length < set.ids.length) {
+      App.toast('本套有 ' + (set.ids.length - ids.length) + ' 道题已不在题库中，将跳过', 3200);
+    }
+    const points = {};
+    ids.forEach(function (id) { points[id] = set.points[id] || 0; });
     const now = Date.now();
+    S.examViewSet = null;
     S.exam = {
       id: 'e_' + now.toString(36) + Math.random().toString(36).slice(2, 5),
       bankId: S.bank.id,
       bankName: S.bank.name,
+      setNo: set.no,
       status: 'running',
       createdAt: now,
       startedAt: now,
-      endsAt: now + duration * 60000,
-      durationMin: duration,
-      passPct: passPct,
-      config: config,
-      ids: picked.map(function (x) { return x.q.id; }),
-      points: picked.reduce(function (m, x) { m[x.q.id] = x.score; return m; }, {}),
+      endsAt: now + p.durationMin * 60000,
+      durationMin: p.durationMin,
+      passPct: p.passPct,
+      config: p.config,
+      ids: ids,
+      points: points,
       answers: {},
       idx: 0,
       violations: 0,
@@ -494,7 +703,16 @@
     let html = '共 <b>' + n + '</b> 题 · 满分 <b>' + fmtScore(total) + '</b> 分';
     if (duration > 0) html += ' · <b>' + duration + '</b> 分钟';
     if (pass > 0 && total > 0) html += ' · 及格 <b>' + Math.ceil(total * pass / 100) + '</b> 分';
-    el.innerHTML = html;
+    let sub = '';
+    if (n > 0) {
+      const est = planEstimate(cfg);
+      if (est.sets > 0) {
+        sub = '可生成 <b>' + est.sets + '</b> 套完整卷' + (est.leftover > 0 ? '，剩余 <b>' + est.leftover + '</b> 道零散题再凑 1 套' : '');
+      } else {
+        sub = '题量不足一套，将用错频最高的题凑 <b>1</b> 套卷';
+      }
+    }
+    el.innerHTML = '<div>' + html + '</div>' + (sub ? '<div class="exam-total-sub">' + sub + '</div>' : '');
   }
 
   document.addEventListener('input', function (e) {
@@ -503,6 +721,43 @@
       updateExamSummary();
     }
   });
+
+  function papersCard() {
+    const p = papersOf();
+    if (!p || !p.sets.length) return '';
+    const doneN = p.sets.filter(function (s) { return s.status === 'done'; }).length;
+    const rows = p.sets.map(function (s) {
+      let total = 0;
+      s.ids.forEach(function (id) { total += Number(s.points[id]) || 0; });
+      const r = s.exam && s.exam.result;
+      const wrongN = (s.wrongIds || []).length;
+      const done = s.status === 'done';
+      const tag = done
+        ? '<span class="paper-tag done">已考' + (r ? ' ' + fmtScore(r.score) + ' 分' : '') + '</span>'
+        : '<span class="paper-tag todo">未考</span>';
+      const meta = s.ids.length + ' 题 · 满分 ' + fmtScore(total) +
+        (s.filled ? ' · 补齐 ' + s.filled + ' 题' : '') +
+        (done ? ' · 错 ' + wrongN + ' 题' : '') +
+        (done && (s.blankIds || []).length ? ' · 未答 ' + s.blankIds.length : '');
+      const btns = done
+        ? '<button class="btn sm ghost" data-act="startExamSet" data-no="' + s.no + '">重考</button>' +
+          '<button class="btn sm soft" data-act="viewExamSet" data-no="' + s.no + '">结果</button>' +
+          (wrongN ? '<button class="btn sm danger" data-act="redoExamWrong" data-no="' + s.no + '">重做 ' + wrongN + '</button>' : '')
+        : '<button class="btn sm primary" data-act="startExamSet" data-no="' + s.no + '">开始</button>';
+      return '<div class="paper-row">' +
+        '<div class="paper-no">卷 ' + s.no + '</div>' +
+        '<div class="paper-main"><b>' + tag + '<span>' + meta + '</span></b>' +
+        '<small>' + (done ? '上次 ' + fmtDateTime(s.lastAt) + ' · 共考 ' + (s.attempts || 1) + ' 次' : '尚未开始') + '</small></div>' +
+        '<div class="paper-actions">' + btns + '</div>' +
+        '</div>';
+    }).join('');
+    return '<div class="card papers-card">' +
+      '<div class="papers-head"><div class="grow"><b>试卷列表</b><small>共 ' + p.sets.length + ' 套 · 已完成 ' + doneN + ' 套</small></div>' +
+      '<button class="btn sm ghost" data-act="generatePapers">重新生成</button></div>' +
+      '<div class="papers-list">' + rows + '</div>' +
+      '<p class="papers-note">完整卷之间不重复出题；最后的零散题单独凑成一套，题量不足的部分按错频从高到低补齐。每套卷的成绩和错题单独保存，可以只重做某一套的错题。</p>' +
+      '</div>';
+  }
 
   AppViews.exam = function () {
     const bank = S.bank;
@@ -519,7 +774,7 @@
       lastCard = '<div class="card exam-last">' +
         '<div class="grow"><b>上次模拟考试</b><small>' + esc(last.bankName || bank.name) + ' · ' + fmtDateTime(last.result.submittedAt) + '</small></div>' +
         '<div class="exam-last-score">' + fmtScore(last.result.score) + '<small>/' + fmtScore(last.result.totalScore) + '</small></div>' +
-        '<button class="btn sm soft" data-act="go" data-href="#/exam-result">查看结果</button>' +
+        '<button class="btn sm soft" data-act="viewLastExam">查看结果</button>' +
         '</div>';
     }
 
@@ -536,7 +791,8 @@
       : '';
     return '<div class="page exam-setup">' + App.subhead('模拟考试', esc(bank.name)) +
       lastCard +
-      '<p class="muted" style="font-size:12.5px;line-height:1.8;margin:4px 2px 10px">系统已识别题库中的单选、多选、判断题。请为每种题型填写抽题数量和每题分值，开考后自动随机抽题生成试卷。</p>' +
+      papersCard() +
+      '<p class="muted" style="font-size:12.5px;line-height:1.8;margin:4px 2px 10px">按题型填写每套卷的题量和分值，系统会自动把题库拆成若干套不重复的试卷，并显示能出几套；最后剩下的零散题会再凑成一套，不够的部分用错频（错得多的）题补齐。修改设置后需要重新生成。</p>' +
       mergeHint +
       '<div class="card" style="padding:4px 18px">' + rows + '</div>' +
       '<div class="exam-total" id="exam-summary"></div>' +
@@ -548,14 +804,16 @@
       '</div></div>' +
       '<div class="card exam-rules">' +
       '<b><svg class="ico" style="width:16px;height:16px;vertical-align:-3px"><use href="#i-info"></use></svg> 考试规则</b>' +
+      '<p>· 试卷按题型自动拆成多套，完整卷之间不重复出题；</p>' +
       '<p>· 开考后进入全屏，右上角显示倒计时和交卷按钮；</p>' +
       '<p>· 切换页面、应用或退出全屏：第 1 次提醒，第 2 次自动交卷；</p>' +
       '<p>· 考试中会拦截复制、右键和常用快捷键；</p>' +
       '<p>· 答案实时保存，刷新后可继续；时间到自动交卷；</p>' +
       '<p>· 多选题须选全才得分；答错题自动加入错题本，作答计入做题次数；</p>' +
+      '<p>· 每套卷的成绩和错题单独保存，考完可以重做本套错题；</p>' +
       '<p>· iPhone Safari 不支持网页强制全屏，仍可考试，但无法锁定全屏。</p>' +
       '</div>' +
-      '<button class="btn primary block lg" data-act="startExam" style="margin-top:14px"><svg class="ico"><use href="#i-play"></use></svg>开始考试</button>' +
+      '<button class="btn primary block lg" data-act="generatePapers" style="margin-top:14px"><svg class="ico"><use href="#i-play"></use></svg>' + (papersOf() ? '重新生成试卷' : '生成试卷') + '</button>' +
       '</div>';
   };
 
@@ -599,7 +857,7 @@
     return '<div class="practice-page exam-page">' +
       '<div class="p-head exam-head">' +
       '<button class="icon-btn" data-act="exitExam" aria-label="退出考试"><svg class="ico"><use href="#i-back"></use></svg></button>' +
-      '<div class="grow"><div class="title">模拟考试</div><div class="sub">' + total + ' 题 · 满分 ' + fmtScore(totalScore) + ' 分</div></div>' +
+      '<div class="grow"><div class="title">模拟考试</div><div class="sub">' + (e.setNo ? '第 ' + e.setNo + ' 套 · ' : '') + total + ' 题 · 满分 ' + fmtScore(totalScore) + ' 分</div></div>' +
       '<div class="exam-clock" id="exam-clock"><svg class="ico"><use href="#i-clock"></use></svg><span>--:--</span></div>' +
       '<button class="btn primary sm exam-submit" data-act="submitExam">交卷</button>' +
       '</div>' +
@@ -637,8 +895,17 @@
     return '';
   }
 
+  function resultSource() {
+    const p = papersOf();
+    if (S.examViewSet && p) {
+      const st = p.sets.find(function (x) { return x.no === S.examViewSet; });
+      if (st && st.exam && st.exam.result) return st.exam;
+    }
+    return S.exam;
+  }
+
   AppViews['exam-result'] = function () {
-    const e = S.exam;
+    const e = resultSource();
     if (!e || !e.result) {
       return '<div class="page">' + App.subhead('考试结果') +
         '<div class="empty" style="margin-top:30px"><div class="empty-ico"><svg class="ico"><use href="#i-target"></use></svg></div><h3>还没有考试结果</h3><p>完成一次模拟考试后，这里会显示成绩和逐题解析。</p><button class="btn primary" data-act="go" data-href="#/exam">去设置考试</button></div></div>';
@@ -687,7 +954,7 @@
         '</div>';
     }).join('');
 
-    return '<div class="page exam-result-page">' + App.subhead('考试结果', esc(e.bankName || '')) +
+    return '<div class="page exam-result-page">' + App.subhead('考试结果', (e.setNo ? '第 ' + e.setNo + ' 套 · ' : '') + esc(e.bankName || '')) +
       '<div class="card exam-score-card">' +
       '<div class="exam-score-top"><div class="grow">' +
       '<div class="exam-score-num">' + fmtScore(r.score) + '<span> / ' + fmtScore(r.totalScore) + '</span></div>' +
@@ -700,13 +967,16 @@
       '<div class="sec-title"><span>分题型得分</span></div>' +
       '<div class="card" style="padding:16px"><div class="progress-list">' + typeRows + '</div></div>' +
       '<div class="row" style="margin-top:14px;gap:10px">' +
-      '<button class="btn soft grow" data-act="go" data-href="#/exam">再考一次</button>' +
+      (e.setNo
+        ? '<button class="btn soft grow" data-act="startExamSet" data-no="' + e.setNo + '">再考本套</button>'
+        : '<button class="btn soft grow" data-act="go" data-href="#/exam">再考一次</button>') +
       '<button class="btn primary grow" data-act="go" data-href="#/home">返回首页</button></div>' +
       '<div class="sec-title" style="margin-top:20px"><span>逐题解析</span><span class="muted" style="font-size:12px;font-weight:400">答错题目已自动加入错题本</span></div>' +
       '<div class="exam-filter">' +
       '<button class="btn sm ' + (filter === 'all' ? 'soft' : 'ghost') + '" data-act="examFilter" data-f="all">全部 ' + e.ids.length + '</button>' +
       '<button class="btn sm ' + (filter === 'wrong' ? 'soft' : 'ghost') + '" data-act="examFilter" data-f="wrong">错题 ' + wrongCount + '</button>' +
       '<button class="btn sm ' + (filter === 'blank' ? 'soft' : 'ghost') + '" data-act="examFilter" data-f="blank">未答 ' + blankCount + '</button>' +
+      '<button class="btn sm danger" data-act="redoExamWrong" data-no="' + (e.setNo || '') + '"' + (wrongCount ? '' : ' disabled') + '><svg class="ico"><use href="#i-refresh"></use></svg>重做本套错题' + (wrongCount ? ' ' + wrongCount : '') + '</button>' +
       '</div>' +
       '<div class="review-list">' + reviewItems + '</div>' +
       '</div>';
@@ -714,8 +984,115 @@
 
   /* ========================= 操作 ========================= */
 
+  A.generatePapers = function () {
+    const f = readExamForm();
+    if (!f) return;
+    const est = planEstimate(f.config);
+    if (!est.sets && !est.leftover) { App.toast('当前题量不足，无法生成试卷'); return; }
+    const existing = papersOf();
+    const hasRecords = !!(S.exam && S.exam.result) || !!(existing && existing.sets.some(function (s) {
+      return s.status === 'done' || (s.wrongIds && s.wrongIds.length) || s.attempts;
+    }));
+    const go = function () {
+      const plan = buildPlan(f.config, f.duration, f.passPct);
+      if (!plan || !plan.sets.length) { App.toast('生成失败，请检查题库'); return; }
+      S.papers = plan;
+      S.examViewSet = null;
+      /* 旧试卷映射已失效，清掉上一场考试，避免「上次模拟考试」指向已不存在的套卷 */
+      if (S.exam && S.exam.bankId === plan.bankId) {
+        S.exam = null;
+        DB.del('exam:' + plan.bankId).catch(function () {});
+      }
+      savePapers();
+      App.render();
+      App.toast('已生成 ' + plan.sets.length + ' 套试卷', 3200);
+    };
+    if (hasRecords) {
+      App.confirmModal({
+        title: '重新生成试卷',
+        message: '已保存的考试记录（各套成绩、错题）会被清除，确定重新生成吗？',
+        confirmText: '重新生成',
+        danger: true
+      }, go);
+    } else {
+      go();
+    }
+  };
+
   A.startExam = function () {
-    startExamFromForm();
+    const p = papersOf();
+    if (p && p.sets.length) {
+      const first = p.sets.find(function (s) { return s.status !== 'done'; }) || p.sets[0];
+      startSet(first.no);
+      return;
+    }
+    const f = readExamForm();
+    if (!f) return;
+    const plan = buildPlan(f.config, f.duration, f.passPct);
+    if (!plan || !plan.sets.length) { App.toast('生成失败，请检查题库'); return; }
+    S.papers = plan;
+    S.examViewSet = null;
+    savePapers();
+    startSet(plan.sets[0].no);
+  };
+
+  A.startExamSet = function (el) {
+    startSet(parseInt(el.dataset.no, 10));
+  };
+
+  A.viewExamSet = function (el) {
+    const no = parseInt(el.dataset.no, 10);
+    if (!no) return;
+    S.examViewSet = no;
+    const target = '#/exam-result?set=' + no;
+    if (location.hash !== target) location.hash = target;
+    App.route();
+  };
+
+  A.viewLastExam = function () {
+    const no = (S.exam && S.exam.setNo) || 0;
+    S.examViewSet = no || null;
+    const target = no ? '#/exam-result?set=' + no : '#/exam-result';
+    if (location.hash !== target) location.hash = target;
+    App.route();
+  };
+
+  /* 只重做某一套卷里答错的题，走普通练习模式，不再计时计分 */
+  A.redoExamWrong = function (el) {
+    let e = null;
+    const no = parseInt(el.dataset.no, 10);
+    const p = papersOf();
+    if (no && p) {
+      const st = p.sets.find(function (x) { return x.no === no; });
+      if (st && st.exam) e = st.exam;
+    }
+    if (!e) e = resultSource();
+    if (!e || !e.result) return;
+    const ids = e.ids.filter(function (id) {
+      const q = S.qmap[id];
+      const a = e.answers[id] || [];
+      return q && a.length && !isCorrect(q, a);
+    });
+    if (!ids.length) { App.toast('本套没有错题'); return; }
+    S.session = {
+      mode: 'redo',
+      ids: ids,
+      idx: 0,
+      selected: [],
+      revealed: false,
+      correct: null,
+      judged: false,
+      showExp: !!S.settings.autoExplain,
+      hidden: false,
+      stats: { done: 0, ok: 0 },
+      results: {},
+      failedIds: [],
+      title: e.setNo ? '重做第 ' + e.setNo + ' 套错题' : '重做本套错题'
+    };
+    App.closeModal();
+    if (location.hash !== '#/practice') location.hash = '#/practice';
+    App.route();
+    window.scrollTo(0, 0);
   };
 
   A.pickExam = function (el) {
@@ -831,9 +1208,19 @@
   };
 
   A.examFilter = function (el) {
-    if (!S.exam) return;
-    S.exam.reviewFilter = el.dataset.f || 'all';
-    saveExam();
+    const e = resultSource();
+    if (!e) return;
+    e.reviewFilter = el.dataset.f || 'all';
+    if (e === S.exam) {
+      saveExam();
+    } else {
+      const p = papersOf();
+      const st = p && e.setNo ? p.sets.find(function (x) { return x.no === e.setNo; }) : null;
+      if (st && st.exam) {
+        st.exam.reviewFilter = e.reviewFilter;
+        savePapers();
+      }
+    }
     App.render();
   };
 

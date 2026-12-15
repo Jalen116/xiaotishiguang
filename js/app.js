@@ -17,7 +17,9 @@
     currentBankId: null,
     route: 'home',
     session: null,
-    exam: null
+    exam: null,
+    papers: null,
+    examViewSet: null
   };
 
   const DEFAULT_SETTINGS = {
@@ -288,6 +290,7 @@
   }
   App.openModal = openModal;
   App.closeModal = closeModal;
+  App.confirmModal = confirmModal;
 
   function confirmModal(opts, onConfirm) {
     const danger = opts.danger;
@@ -386,6 +389,8 @@
       S.progress = null;
       S.currentBankId = null;
       S.exam = null;
+      S.papers = null;
+      S.examViewSet = null;
       return;
     }
     const bank = await DB.get('bank:' + id);
@@ -397,6 +402,8 @@
       S.progress = null;
       S.currentBankId = null;
       S.exam = null;
+      S.papers = null;
+      S.examViewSet = null;
       return;
     }
     // 旧题库修复：答案只有“正确 / 错误”的填空题，改为判断题；顺便同步题型统计
@@ -419,6 +426,9 @@
     S.progress = normalizeProgress(await DB.get('progress:' + bank.id), bank.id);
     const exam = await DB.get('exam:' + bank.id);
     S.exam = exam && exam.bankId === bank.id ? exam : null;
+    const papers = await DB.get('papers:' + bank.id);
+    S.papers = papers && papers.bankId === bank.id ? papers : null;
+    S.examViewSet = null;
   }
 
   async function setCurrentBank(id) {
@@ -558,12 +568,21 @@
     return name || 'home';
   }
 
+  function routeQuery() {
+    const h = (location.hash || '').replace(/^#\/?/, '');
+    return h.indexOf('?') >= 0 ? h.split('?').slice(1).join('?') : '';
+  }
+
   let lastRoute = '';
   function route() {
     // 路由切换时先关闭弹窗，避免弹窗停留在新页面上无法关闭
     closeModal();
     let name = currentRoute();
     if (!AppViews[name]) name = 'home';
+    if (name === 'exam-result') {
+      const m = /(?:^|&)set=(\d+)/.exec(routeQuery());
+      if (m) S.examViewSet = parseInt(m[1], 10);
+    }
     if ((name === 'practice' || name === 'memorize') && !S.session) {
       name = 'home';
       if (location.hash !== '#/home') history.replaceState(null, '', '#/home');
@@ -578,8 +597,13 @@
       if (location.hash !== '#/' + name) history.replaceState(null, '', '#/' + name);
     }
     if (name === 'exam-result' && !S.exam) {
-      name = 'exam';
-      if (location.hash !== '#/exam') history.replaceState(null, '', '#/exam');
+      const hasSet = !!(S.papers && S.examViewSet && S.papers.sets.some(function (s) {
+        return s.no === S.examViewSet && s.exam && s.exam.result;
+      }));
+      if (!hasSet) {
+        name = 'exam';
+        if (location.hash !== '#/exam') history.replaceState(null, '', '#/exam');
+      }
     }
     S.route = name;
     render();
@@ -627,7 +651,7 @@
       return '<a href="' + n[2] + '" class="' + (active ? 'active' : '') + '">' + n[1] + '</a>';
     }).join('');
     return '<header class="topbar">' +
-      '<a class="brand" href="#/home"><img class="brand-mark" src="icons/brand-mark.png?v=57" alt=""><span>肖题拾光<small>XIAO TI SHI GUANG</small></span></a>' +
+      '<a class="brand" href="#/home"><img class="brand-mark" src="icons/brand-mark.png?v=58" alt=""><span>肖题拾光<small>XIAO TI SHI GUANG</small></span></a>' +
       '<nav class="desk-nav">' + navHtml + '</nav>' +
       '<span class="spacer"></span>' + (rightHtml || '') +
       '</header>';
@@ -1014,8 +1038,8 @@
       '<span class="s-ico"><svg class="ico"><use href="#i-trash"></use></svg></span><span class="s-main"><b>清理 OCR 缓存</b><small>删除扫描 PDF 的识别结果缓存，释放存储空间</small></span>' +
       '<svg class="ico" style="color:var(--text-3)"><use href="#i-right"></use></svg></button>' +
       '</div>' +
-      '<div class="about-card"><img class="brand-mark" src="icons/brand-mark.png?v=57" alt="肖题拾光"><h3>肖题拾光</h3><p>答题 · 背题 · 错题 · 统计<br>数据仅保存在本机，导入题库即可离线使用</p>' +
-      '<p style="margin-top:8px;font-size:11px">版本 1.7.0 · 2026-12-14</p></div>' +
+      '<div class="about-card"><img class="brand-mark" src="icons/brand-mark.png?v=58" alt="肖题拾光"><h3>肖题拾光</h3><p>答题 · 背题 · 错题 · 统计<br>数据仅保存在本机，导入题库即可离线使用</p>' +
+      '<p style="margin-top:8px;font-size:11px">版本 1.8.0 · 2026-12-15</p></div>' +
       '<p class="center muted" style="font-size:11px;margin-top:14px">题库解析支持 Excel（xlsx / xls / xlsm / xlsb / ods）、Word（docx / doc / docm / dotx / rtf / wps / odt）、PDF、CSV、TXT、JSON，题干后直接写答案也能识别</p>' +
       '</div>';
   };
@@ -1280,6 +1304,13 @@
           S.exam.bankName = name;
           await DB.set('exam:' + id, S.exam).catch(function () {});
         }
+        if (S.papers && S.papers.bankId === id) {
+          S.papers.bankName = name;
+          S.papers.sets.forEach(function (s) {
+            if (s.exam) s.exam.bankName = name;
+          });
+          await DB.set('papers:' + id, S.papers).catch(function () {});
+        }
         await DB.set('bankList', S.bankList);
         render();
         toast('已重命名');
@@ -1359,6 +1390,7 @@
       await DB.del('bank:' + id);
       await DB.del('progress:' + id);
       await DB.del('exam:' + id);
+      await DB.del('papers:' + id);
       S.bankList = S.bankList.filter(function (b) { return b.id !== id; });
       await DB.set('bankList', S.bankList);
       if (S.currentBankId === id) {
@@ -1401,6 +1433,7 @@
       const keys = await DB.keys();
       const bankKeys = keys.filter(function (k) { return String(k).indexOf('bank:') === 0; });
       const progressKeys = keys.filter(function (k) { return String(k).indexOf('progress:') === 0; });
+      const paperKeys = keys.filter(function (k) { return String(k).indexOf('papers:') === 0; });
       const banks = [];
       for (let i = 0; i < bankKeys.length; i++) banks.push(await DB.get(bankKeys[i]));
       const progresses = {};
@@ -1408,10 +1441,15 @@
         const p = await DB.get(progressKeys[i]);
         if (p) progresses[progressKeys[i].replace('progress:', '')] = p;
       }
+      const papers = {};
+      for (let i = 0; i < paperKeys.length; i++) {
+        const p = await DB.get(paperKeys[i]);
+        if (p) papers[paperKeys[i].replace('papers:', '')] = p;
+      }
       download('肖题拾光-备份-' + dayKey() + '.json', JSON.stringify({
         app: '肖题拾光', version: 1, exportedAt: new Date().toISOString(),
         settings: S.settings, bankList: S.bankList, folders: S.folders,
-        banks: banks, progresses: progresses
+        banks: banks, progresses: progresses, papers: papers
       }, null, 2));
       hideLoading();
       toast('备份已导出');
@@ -1465,6 +1503,15 @@
                 p.bankId = id;
                 normalizeProgress(p, id);
                 await DB.set('progress:' + id, p);
+              }
+              const papers = data.papers && data.papers[b.id];
+              if (papers && Array.isArray(papers.sets)) {
+                papers.bankId = id;
+                papers.bankName = bank.name || papers.bankName || '';
+                papers.sets.forEach(function (s) {
+                  if (s.exam) s.exam.bankId = id;
+                });
+                await DB.set('papers:' + id, papers);
               }
               added++;
             }
@@ -1811,6 +1858,8 @@
         S.currentBankId = null;
         S.session = null;
         S.exam = null;
+        S.papers = null;
+        S.examViewSet = null;
         S.settings = Object.assign({}, DEFAULT_SETTINGS);
         await DB.set('settings', S.settings);
         applyAppearance();
