@@ -907,7 +907,7 @@
   AppViews['exam-result'] = function () {
     const e = resultSource();
     if (!e || !e.result) {
-      return '<div class="page">' + App.subhead('考试结果') +
+      return '<div class="page">' + App.subhead('考试结果', '', '#/exam') +
         '<div class="empty" style="margin-top:30px"><div class="empty-ico"><svg class="ico"><use href="#i-target"></use></svg></div><h3>还没有考试结果</h3><p>完成一次模拟考试后，这里会显示成绩和逐题解析。</p><button class="btn primary" data-act="go" data-href="#/exam">去设置考试</button></div></div>';
     }
     const r = e.result;
@@ -954,7 +954,7 @@
         '</div>';
     }).join('');
 
-    return '<div class="page exam-result-page">' + App.subhead('考试结果', (e.setNo ? '第 ' + e.setNo + ' 套 · ' : '') + esc(e.bankName || '')) +
+    return '<div class="page exam-result-page">' + App.subhead('考试结果', (e.setNo ? '第 ' + e.setNo + ' 套 · ' : '') + esc(e.bankName || ''), '#/exam') +
       '<div class="card exam-score-card">' +
       '<div class="exam-score-top"><div class="grow">' +
       '<div class="exam-score-num">' + fmtScore(r.score) + '<span> / ' + fmtScore(r.totalScore) + '</span></div>' +

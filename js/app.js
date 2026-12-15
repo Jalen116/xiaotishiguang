@@ -651,16 +651,17 @@
       return '<a href="' + n[2] + '" class="' + (active ? 'active' : '') + '">' + n[1] + '</a>';
     }).join('');
     return '<header class="topbar">' +
-      '<a class="brand" href="#/home"><img class="brand-mark" src="icons/brand-mark.png?v=58" alt=""><span>肖题拾光<small>XIAO TI SHI GUANG</small></span></a>' +
+      '<a class="brand" href="#/home"><img class="brand-mark" src="icons/brand-mark.png?v=59" alt=""><span>肖题拾光<small>XIAO TI SHI GUANG</small></span></a>' +
       '<nav class="desk-nav">' + navHtml + '</nav>' +
       '<span class="spacer"></span>' + (rightHtml || '') +
       '</header>';
   }
 
-  // 二级页面顶栏：左上角返回首页，和练习页的 p-head 保持一致
-  function subhead(title, subtitle) {
+  // 二级页面顶栏：左上角默认返回首页，可指定返回目标
+  function subhead(title, subtitle, backHref) {
+    const href = backHref || '#/home';
     return '<div class="p-head subhead">' +
-      '<button class="icon-btn" data-act="go" data-href="#/home" aria-label="返回首页"><svg class="ico"><use href="#i-back"></use></svg></button>' +
+      '<button class="icon-btn" data-act="go" data-href="' + href + '" aria-label="返回"><svg class="ico"><use href="#i-back"></use></svg></button>' +
       '<div class="grow"><div class="title">' + title + '</div>' +
       (subtitle ? '<div class="sub">' + subtitle + '</div>' : '') +
       '</div></div>';
@@ -1038,8 +1039,8 @@
       '<span class="s-ico"><svg class="ico"><use href="#i-trash"></use></svg></span><span class="s-main"><b>清理 OCR 缓存</b><small>删除扫描 PDF 的识别结果缓存，释放存储空间</small></span>' +
       '<svg class="ico" style="color:var(--text-3)"><use href="#i-right"></use></svg></button>' +
       '</div>' +
-      '<div class="about-card"><img class="brand-mark" src="icons/brand-mark.png?v=58" alt="肖题拾光"><h3>肖题拾光</h3><p>答题 · 背题 · 错题 · 统计<br>数据仅保存在本机，导入题库即可离线使用</p>' +
-      '<p style="margin-top:8px;font-size:11px">版本 1.8.0 · 2026-12-15</p></div>' +
+      '<div class="about-card"><img class="brand-mark" src="icons/brand-mark.png?v=59" alt="肖题拾光"><h3>肖题拾光</h3><p>答题 · 背题 · 错题 · 统计<br>数据仅保存在本机，导入题库即可离线使用</p>' +
+      '<p style="margin-top:8px;font-size:11px">版本 1.8.1 · 2026-12-15</p></div>' +
       '<p class="center muted" style="font-size:11px;margin-top:14px">题库解析支持 Excel（xlsx / xls / xlsm / xlsb / ods）、Word（docx / doc / docm / dotx / rtf / wps / odt）、PDF、CSV、TXT、JSON，题干后直接写答案也能识别</p>' +
       '</div>';
   };
