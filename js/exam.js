@@ -134,6 +134,18 @@
     return used;
   }
 
+  function usedCountsOf(p) {
+    const counts = {};
+    if (p && p.sets) {
+      p.sets.forEach(function (s) {
+        (s.ids || []).forEach(function (id) {
+          counts[id] = (Number(counts[id]) || 0) + 1;
+        });
+      });
+    }
+    return counts;
+  }
+
   function savePapers() {
     if (!S.papers) return Promise.resolve();
     return DB.set('papers:' + S.papers.bankId, S.papers).catch(function () {});
@@ -157,19 +169,24 @@
     return { wrongN: wrongN, attN: attN, errN: errN, rate: rate };
   }
 
-  /* 按错频从高到低取题，excludeIds 里的题不再返回 */
-  function topWrong(type, excludeIds) {
+  /* 补齐用的题：先选在已有试卷里出现次数少的，再按错频从高到低。
+     这样重复出题时会轮流使用不同题目，不会每套都重复同一批高错频题 */
+  function fillPick(type, excludeIds, usage, need) {
     const ex = excludeIds || {};
     const list = poolOf(type).filter(function (q) { return !ex[q.id]; });
     App.shuffle(list);
-    return list.map(function (q) { return { q: q, s: wrongStat(q.id) }; })
-      .sort(function (a, b) {
-        if (b.s.wrongN !== a.s.wrongN) return b.s.wrongN - a.s.wrongN;
-        if (b.s.errN !== a.s.errN) return b.s.errN - a.s.errN;
-        if (b.s.rate !== a.s.rate) return b.s.rate - a.s.rate;
-        return b.s.attN - a.s.attN;
-      })
-      .map(function (x) { return x.q; });
+    list.sort(function (a, b) {
+      const ua = Number(usage[a.id]) || 0;
+      const ub = Number(usage[b.id]) || 0;
+      if (ua !== ub) return ua - ub;
+      const sa = wrongStat(a.id);
+      const sb = wrongStat(b.id);
+      if (sb.wrongN !== sa.wrongN) return sb.wrongN - sa.wrongN;
+      if (sb.errN !== sa.errN) return sb.errN - sa.errN;
+      if (sb.rate !== sa.rate) return sb.rate - sa.rate;
+      return sb.attN - sa.attN;
+    });
+    return list.slice(0, need);
   }
 
   /* 按当前设置估算：按各题型能出的最多套数生成完整卷，再统计零散余题。
@@ -225,11 +242,12 @@
   }
 
   /* 生成整套试卷：套数取各题型能出的最多套数；题量充足的题型各套之间不重复，
-     题量不足的题型先把所有题均匀分到各套，再用错频最高的题补齐每套题量；
-     最后剩余的零散题单独凑成一套，缺的同样用错频最高的题补 */
+     题量不足的题型先把所有题均匀分到各套，再用出现次数少、错频高的题补齐每套题量；
+     最后剩余的零散题单独凑成一套，缺的同样补齐 */
   function buildPlan(config, durationMin, passPct, options) {
     const opts = options || {};
     const usedBefore = opts.used || null;
+    const oldCounts = opts.counts || null;
     const startNo = Number(opts.startNo) > 0 ? Number(opts.startNo) : 1;
     const active = config.filter(function (c) { return c.count > 0 && availableOf(c.type) > 0; });
     if (!active.length) return null;
@@ -239,6 +257,19 @@
       pools[c.type] = usedBefore
         ? all.filter(function (q) { return !usedBefore[q.id]; })
         : all;
+    });
+
+    /* 记录每道题在已有试卷 + 本次新卷中的出现次数；本次会用到的新题先各计 1 次 */
+    const usage = {};
+    if (oldCounts) {
+      Object.keys(oldCounts).forEach(function (id) {
+        usage[id] = Number(oldCounts[id]) || 0;
+      });
+    }
+    active.forEach(function (c) {
+      pools[c.type].forEach(function (q) {
+        usage[q.id] = (Number(usage[q.id]) || 0) + 1;
+      });
     });
 
     let full = 0;
@@ -272,12 +303,13 @@
         const used = {};
         chosen.forEach(function (q) { used[q.id] = true; });
         if (chosen.length < c.count) {
-          const ranked = topWrong(c.type, used);
-          for (let j = 0; j < ranked.length && chosen.length < c.count; j++) {
-            chosen.push(ranked[j]);
-            used[ranked[j].id] = true;
+          const picks = fillPick(c.type, used, usage, c.count - chosen.length);
+          picks.forEach(function (q) {
+            chosen.push(q);
+            used[q.id] = true;
+            usage[q.id] = (Number(usage[q.id]) || 0) + 1;
             filled++;
-          }
+          });
         }
         chosen.forEach(function (q) {
           ids.push(q.id);
@@ -295,7 +327,7 @@
       leftoverN += leftover[c.type].length;
     });
 
-    /* 还有零散题，或没有可用的新题：用错频高的题补齐 */
+    /* 还有零散题，或没有可用的新题：用出现次数少、错频高的题补齐 */
     if (leftoverN > 0 || full === 0) {
       const ids = [];
       const points = {};
@@ -310,12 +342,13 @@
           used[q.id] = true;
         });
         if (chosen.length < c.count) {
-          const ranked = topWrong(c.type, used);
-          for (let j = 0; j < ranked.length && chosen.length < c.count; j++) {
-            chosen.push(ranked[j]);
-            used[ranked[j].id] = true;
+          const picks = fillPick(c.type, used, usage, c.count - chosen.length);
+          picks.forEach(function (q) {
+            chosen.push(q);
+            used[q.id] = true;
+            usage[q.id] = (Number(usage[q.id]) || 0) + 1;
             filled++;
-          }
+          });
         }
         chosen.forEach(function (q) {
           ids.push(q.id);
@@ -784,7 +817,7 @@
         sub = (p ? '本次可新增 <b>' : '可生成 <b>') + est.sets + '</b> 套完整卷';
         if (est.leftover > 0) sub += '，剩余 <b>' + est.leftover + '</b> 道零散题再凑 1 套（' + (p ? '共新增 ' : '共 ') + '<b>' + (est.sets + 1) + '</b> 套）';
         if (p) sub += '，保留原有 <b>' + p.sets.length + '</b> 套';
-        if (est.short) sub += '；题量不足的题型会重复用错频高的题补齐每套';
+        if (est.short) sub += '；题量不足的题型会优先用出现次数少的题、再按错频高的题补齐每套';
       } else if (p && est.fresh === 0) {
         sub = '现有试卷已覆盖全部题目，本次将用错频最高的题新增 <b>1</b> 套卷（保留原有 <b>' + p.sets.length + '</b> 套）';
       } else if (p) {
@@ -836,7 +869,7 @@
       '<div class="papers-head"><div class="grow"><b>试卷列表</b><small>共 ' + p.sets.length + ' 套 · 已完成 ' + doneN + ' 套</small></div>' +
       '<button class="btn sm ghost" data-act="generatePapers">增加试卷</button></div>' +
       '<div class="papers-list">' + rows + '</div>' +
-      '<p class="papers-note">套数按各题型能出的最多套数计算；题量充足的题型完整卷之间不重复出题，题量不足的题型会重复用错频高的题补齐每套，最后的零散题单独凑成一套。再次生成会在现有试卷后追加新试卷，优先使用尚未出过的题，原有成绩和错题都会保留。</p>' +
+      '<p class="papers-note">套数按各题型能出的最多套数计算；题量充足的题型完整卷之间不重复出题，题量不足的题型会先均匀分配，再用出现次数少、错频高的题补齐每套，尽量让各套题目不雷同；最后的零散题单独凑成一套。再次生成会在现有试卷后追加新试卷，优先使用尚未出过的题，原有成绩和错题都会保留。</p>' +
       '</div>';
   }
 
@@ -873,7 +906,7 @@
     return '<div class="page exam-setup">' + App.subhead('模拟考试', esc(bank.name)) +
       lastCard +
       papersCard() +
-      '<p class="muted" style="font-size:12.5px;line-height:1.8;margin:4px 2px 10px">按题型填写每套卷的题量和分值，系统会按各题型能出的最多套数自动拆成多套试卷，并显示能出几套；题量充足的题型各套之间不重复，题量不足的题型先保证每题至少出现一次，再用错频（错得多的）题补齐每套；最后剩下的零散题会再凑成一套。再次生成会在已有试卷后追加新试卷，保留原有成绩和错题。</p>' +
+      '<p class="muted" style="font-size:12.5px;line-height:1.8;margin:4px 2px 10px">按题型填写每套卷的题量和分值，系统会按各题型能出的最多套数自动拆成多套试卷，并显示能出几套；题量充足的题型各套之间不重复，题量不足的题型先保证每题至少出现一次，再用出现次数少、错频（错得多的）高的题补齐每套，尽量让各套题目不雷同；最后剩下的零散题会再凑成一套。再次生成会在已有试卷后追加新试卷，保留原有成绩和错题。</p>' +
       mergeHint +
       '<div class="card" style="padding:4px 18px">' + rows + '</div>' +
       '<div class="exam-total" id="exam-summary"></div>' +
@@ -885,7 +918,7 @@
       '</div></div>' +
       '<div class="card exam-rules">' +
       '<b><svg class="ico" style="width:16px;height:16px;vertical-align:-3px"><use href="#i-info"></use></svg> 考试规则</b>' +
-      '<p>· 试卷按各题型能出的最多套数自动拆分，题量充足的题型不重复出题，题量不足的用错频高的题补齐；</p>' +
+      '<p>· 试卷按各题型能出的最多套数自动拆分，题量充足的题型不重复出题，题量不足的先用出现次数少的题、再按错频高的补齐；</p>' +
       '<p>· 再次生成会在现有试卷后追加新卷，优先使用尚未出过的题，原有成绩和错题会保留；</p>' +
       '<p>· 开考后进入全屏，右上角显示倒计时和交卷按钮；</p>' +
       '<p>· 切换页面、应用或退出全屏：第 1 次提醒，第 2 次自动交卷；</p>' +
@@ -1089,10 +1122,11 @@
           if (!(Number(s.passPct) > 0)) s.passPct = prevPass;
         });
         const used = usedIdsOf(old);
+        const counts = usedCountsOf(old);
         const startNo = old.sets.reduce(function (m, s) {
           return Math.max(m, Number(s.no) || 0);
         }, 0) + 1;
-        const add = buildPlan(f.config, f.duration, f.passPct, { used: used, startNo: startNo });
+        const add = buildPlan(f.config, f.duration, f.passPct, { used: used, counts: counts, startNo: startNo });
         if (!add || !add.sets.length) { App.toast('生成失败，请检查题库'); return; }
         old.sets = old.sets.concat(add.sets);
         old.config = f.config;
