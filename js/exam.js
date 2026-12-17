@@ -171,7 +171,7 @@
 
   /* 补齐用的题：先选在已有试卷里出现次数少的，再按错频从高到低。
      这样重复出题时会轮流使用不同题目，不会每套都重复同一批高错频题 */
-  function fillPick(type, excludeIds, usage, need) {
+  function fillPick(type, excludeIds, usage, need, oldUsed) {
     const ex = excludeIds || {};
     const list = poolOf(type).filter(function (q) { return !ex[q.id]; });
     App.shuffle(list);
@@ -179,6 +179,11 @@
       const ua = Number(usage[a.id]) || 0;
       const ub = Number(usage[b.id]) || 0;
       if (ua !== ub) return ua - ub;
+      if (oldUsed) {
+        const oa = oldUsed[a.id] ? 1 : 0;
+        const ob = oldUsed[b.id] ? 1 : 0;
+        if (oa !== ob) return oa - ob;
+      }
       const sa = wrongStat(a.id);
       const sb = wrongStat(b.id);
       if (sb.wrongN !== sa.wrongN) return sb.wrongN - sa.wrongN;
@@ -259,18 +264,14 @@
         : all;
     });
 
-    /* 记录每道题在已有试卷 + 本次新卷中的出现次数；本次会用到的新题先各计 1 次 */
+    /* 记录每道题在已有试卷 + 本次新卷中的出现次数。
+       新题从 0 开始，旧卷里出现过的题保留原次数，补齐时优先用没出过的新题 */
     const usage = {};
     if (oldCounts) {
       Object.keys(oldCounts).forEach(function (id) {
         usage[id] = Number(oldCounts[id]) || 0;
       });
     }
-    active.forEach(function (c) {
-      pools[c.type].forEach(function (q) {
-        usage[q.id] = (Number(usage[q.id]) || 0) + 1;
-      });
-    });
 
     let full = 0;
     active.forEach(function (c) {
@@ -303,7 +304,7 @@
         const used = {};
         chosen.forEach(function (q) { used[q.id] = true; });
         if (chosen.length < c.count) {
-          const picks = fillPick(c.type, used, usage, c.count - chosen.length);
+          const picks = fillPick(c.type, used, usage, c.count - chosen.length, oldCounts);
           picks.forEach(function (q) {
             chosen.push(q);
             used[q.id] = true;
@@ -342,7 +343,7 @@
           used[q.id] = true;
         });
         if (chosen.length < c.count) {
-          const picks = fillPick(c.type, used, usage, c.count - chosen.length);
+          const picks = fillPick(c.type, used, usage, c.count - chosen.length, oldCounts);
           picks.forEach(function (q) {
             chosen.push(q);
             used[q.id] = true;
@@ -370,6 +371,139 @@
       sets: sets
     };
   }
+
+  /* 整理已有试卷：已完成/有考试记录的套卷保持不动，把未考试套卷的题目重新分配，
+     让同一道题尽量少地在多套中出现——题库题量足够时各套完全不重复，
+     题量不够时均匀分摊（每题出现次数相差最多 1 次），单套内不会重复 */
+  function rebalancePapers(p) {
+    if (!p || !Array.isArray(p.sets) || !p.sets.length || !S.bank || p.bankId !== S.bank.id) return false;
+    const poolCache = {};
+    function pool(type) {
+      if (!poolCache[type]) poolCache[type] = App.shuffle(poolOf(type));
+      return poolCache[type];
+    }
+    const runningNo = (S.exam && S.exam.status === 'running' && S.exam.bankId === p.bankId) ? S.exam.setNo : null;
+    const origIds = p.sets.map(function (s) { return (s.ids || []).slice(); });
+    const fixed = p.sets.map(function (s) {
+      return s.status !== 'pending' || Number(s.attempts) > 0 || !!s.exam ||
+        (s.wrongIds && s.wrongIds.length) || (s.blankIds && s.blankIds.length) ||
+        (runningNo != null && s.no === runningNo);
+    });
+    const usage = {};
+    p.sets.forEach(function (s, si) {
+      if (!fixed[si]) return;
+      (s.ids || []).forEach(function (id) {
+        if (S.qmap && S.qmap[id]) usage[id] = (Number(usage[id]) || 0) + 1;
+      });
+    });
+
+    p.sets.forEach(function (s, si) {
+      if (fixed[si]) return;
+      const ids = Array.isArray(s.ids) ? s.ids : [];
+      const types = s.types || {};
+      const points = s.points || {};
+      const cfg = Array.isArray(s.config) ? s.config : (Array.isArray(p.config) ? p.config : []);
+      const scoreOf = {};
+      ids.forEach(function (id) {
+        const t = types[id] || (S.qmap[id] && S.qmap[id].type);
+        if (!t || (t in scoreOf)) return;
+        const pt = Number(points[id]);
+        if (pt > 0) scoreOf[t] = pt;
+      });
+      const slots = ids.map(function (id) {
+        const t = types[id] || (S.qmap[id] && S.qmap[id].type) || '';
+        if (!t) return null;
+        if (!(t in scoreOf)) {
+          const c = cfg.find(function (x) { return x.type === t; });
+          scoreOf[t] = (c && Number(c.score) > 0) ? Number(c.score) : (DEFAULT_SCORE[t] || 0);
+        }
+        const q = S.qmap ? S.qmap[id] : null;
+        return { id: id, type: t, rebal: !!(q && q.type === t) };
+      });
+      const orig = {};
+      ids.forEach(function (id) { orig[id] = true; });
+      const chosen = {};
+      const assign = {};
+      const byType = {};
+      slots.forEach(function (sl, k) {
+        if (!sl || !sl.rebal) return;
+        if (!byType[sl.type]) byType[sl.type] = [];
+        byType[sl.type].push(k);
+      });
+      Object.keys(byType).forEach(function (t) {
+        const list = pool(t).filter(function (q) { return !chosen[q.id]; });
+        list.sort(function (a, b) {
+          const ua = Number(usage[a.id]) || 0;
+          const ub = Number(usage[b.id]) || 0;
+          if (ua !== ub) return ua - ub;
+          /* 出现次数相同时，尽量保留本套原来的题，减少不必要的变化 */
+          const oa = orig[a.id] ? 0 : 1;
+          const ob = orig[b.id] ? 0 : 1;
+          if (oa !== ob) return oa - ob;
+          const sa = wrongStat(a.id);
+          const sb = wrongStat(b.id);
+          if (sb.wrongN !== sa.wrongN) return sb.wrongN - sa.wrongN;
+          if (sb.errN !== sa.errN) return sb.errN - sa.errN;
+          if (sb.rate !== sa.rate) return sb.rate - sa.rate;
+          return sb.attN - sa.attN;
+        });
+        const idxs = byType[t];
+        for (let j = 0; j < idxs.length; j++) {
+          const q = list[j];
+          if (!q) break;
+          assign[idxs[j]] = q.id;
+          chosen[q.id] = true;
+          usage[q.id] = (Number(usage[q.id]) || 0) + 1;
+        }
+      });
+      const newIds = [];
+      const newPoints = {};
+      const newTypes = {};
+      slots.forEach(function (sl, k) {
+        if (!sl) return;
+        const id = assign[k] || sl.id;
+        newIds.push(id);
+        newTypes[id] = sl.type;
+        newPoints[id] = (assign[k] != null) ? (scoreOf[sl.type] || 0)
+          : ((Number(points[id]) > 0) ? Number(points[id]) : (scoreOf[sl.type] || 0));
+      });
+      /* 题目集合没变时保留原来的顺序和分值，避免每次打开都无意义地改写 */
+      const sameSet = newIds.length === ids.length &&
+        newIds.slice().sort().join('\u0001') === ids.slice().sort().join('\u0001');
+      if (!sameSet) {
+        s.ids = newIds;
+        s.points = newPoints;
+        s.types = newTypes;
+      }
+    });
+
+    /* 重算未考试套卷的 filled（重复出现的题数），并判断是否发生变化 */
+    let changed = false;
+    const seen = {};
+    p.sets.forEach(function (s, si) {
+      const before = origIds[si];
+      const after = s.ids || [];
+      if (before.length !== after.length || before.some(function (id, i) { return id !== after[i]; })) changed = true;
+      if (!fixed[si]) {
+        let filled = 0;
+        after.forEach(function (id) { if (seen[id]) filled++; });
+        if (Number(s.filled) !== filled) { s.filled = filled; changed = true; }
+      }
+      after.forEach(function (id) { seen[id] = (Number(seen[id]) || 0) + 1; });
+    });
+    return changed;
+  }
+
+  App.repairPapers = async function () {
+    const p = papersOf();
+    if (!p) return false;
+    let changed = false;
+    try { changed = rebalancePapers(p); } catch (e) { changed = false; }
+    if (!changed) return false;
+    S.examViewSet = null;
+    await savePapers();
+    return true;
+  };
 
   /* ========================= 全屏 ========================= */
 
@@ -1372,6 +1506,9 @@
   /* ========================= 启动恢复 ========================= */
 
   App.initExam = async function () {
+    if (typeof App.repairPapers === 'function') {
+      try { await App.repairPapers(); } catch (e) { /* ignore */ }
+    }
     const e = S.exam;
     if (!e || e.status !== 'running') return;
     if (!S.bank || e.bankId !== S.bank.id) { S.exam = null; return; }
