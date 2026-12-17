@@ -651,7 +651,7 @@
       return '<a href="' + n[2] + '" class="' + (active ? 'active' : '') + '">' + n[1] + '</a>';
     }).join('');
     return '<header class="topbar">' +
-      '<a class="brand" href="#/home"><img class="brand-mark" src="icons/brand-mark.png?v=61" alt=""><span>肖题拾光<small>XIAO TI SHI GUANG</small></span></a>' +
+      '<a class="brand" href="#/home"><img class="brand-mark" src="icons/brand-mark.png?v=62" alt=""><span>肖题拾光<small>XIAO TI SHI GUANG</small></span></a>' +
       '<nav class="desk-nav">' + navHtml + '</nav>' +
       '<span class="spacer"></span>' + (rightHtml || '') +
       '</header>';
@@ -1039,8 +1039,8 @@
       '<span class="s-ico"><svg class="ico"><use href="#i-trash"></use></svg></span><span class="s-main"><b>清理 OCR 缓存</b><small>删除扫描 PDF 的识别结果缓存，释放存储空间</small></span>' +
       '<svg class="ico" style="color:var(--text-3)"><use href="#i-right"></use></svg></button>' +
       '</div>' +
-      '<div class="about-card"><img class="brand-mark" src="icons/brand-mark.png?v=61" alt="肖题拾光"><h3>肖题拾光</h3><p>答题 · 背题 · 错题 · 统计<br>数据仅保存在本机，导入题库即可离线使用</p>' +
-      '<p style="margin-top:8px;font-size:11px">版本 1.8.3 · 2026-12-17</p></div>' +
+      '<div class="about-card"><img class="brand-mark" src="icons/brand-mark.png?v=62" alt="肖题拾光"><h3>肖题拾光</h3><p>答题 · 背题 · 错题 · 统计<br>数据仅保存在本机，导入题库即可离线使用</p>' +
+      '<p style="margin-top:8px;font-size:11px">版本 1.8.4 · 2026-12-17</p></div>' +
       '<p class="center muted" style="font-size:11px;margin-top:14px">题库解析支持 Excel（xlsx / xls / xlsm / xlsb / ods）、Word（docx / doc / docm / dotx / rtf / wps / odt）、PDF、CSV、TXT、JSON，题干后直接写答案也能识别</p>' +
       '</div>';
   };

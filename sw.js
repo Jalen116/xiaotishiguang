@@ -1,7 +1,7 @@
 /* 肖题拾光 - 离线缓存 Service Worker */
-const CACHE = 'xiaoshi-shuati-v61';
+const CACHE = 'xiaoshi-shuati-v62';
 // 发布新版本时，这个版本号要和 index.html 里的 ?v= 保持一致
-const VER = '61';
+const VER = '62';
 const CORE = [
   './',
   './index.html',

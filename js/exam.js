@@ -124,6 +124,16 @@
     return S.papers;
   }
 
+  function usedIdsOf(p) {
+    const used = {};
+    if (p && p.sets) {
+      p.sets.forEach(function (s) {
+        (s.ids || []).forEach(function (id) { used[id] = true; });
+      });
+    }
+    return used;
+  }
+
   function savePapers() {
     if (!S.papers) return Promise.resolve();
     return DB.set('papers:' + S.papers.bankId, S.papers).catch(function () {});
@@ -162,27 +172,38 @@
       .map(function (x) { return x.q; });
   }
 
-  /* 按当前设置估算：按各题型能出的最多套数生成完整卷，再统计零散余题 */
-  function planEstimate(config) {
+  /* 按当前设置估算：按各题型能出的最多套数生成完整卷，再统计零散余题。
+     used 不为空时只统计尚未出现在已有试卷中的题（用于追加生成） */
+  function planEstimate(config, used) {
     const active = config.filter(function (c) { return c.count > 0; });
-    if (!active.length) return { sets: 0, leftover: 0, short: false };
+    if (!active.length) return { sets: 0, leftover: 0, short: false, fresh: 0 };
+    const availOf = function (type) {
+      if (!used) return availableOf(type);
+      let n = 0;
+      const qs = (S.bank && S.bank.questions) || [];
+      for (let i = 0; i < qs.length; i++) {
+        if (qs[i].type === type && !used[qs[i].id]) n++;
+      }
+      return n;
+    };
     let full = 0;
     active.forEach(function (c) {
-      const avail = availableOf(c.type);
-      full = Math.max(full, Math.floor(avail / c.count));
+      full = Math.max(full, Math.floor(availOf(c.type) / c.count));
     });
     let leftover = 0;
     let short = false;
+    let fresh = 0;
     active.forEach(function (c) {
-      const avail = availableOf(c.type);
+      const avail = availOf(c.type);
+      fresh += avail;
       leftover += Math.max(0, avail - full * c.count);
-      if (avail > 0 && avail < full * c.count) short = true;
+      if (avail < full * c.count) short = true;
     });
-    return { sets: full, leftover: leftover, short: short };
+    return { sets: full, leftover: leftover, short: short, fresh: fresh };
   }
 
-  function makeSet(no, ids, points, filled, types) {
-    return {
+  function makeSet(no, ids, points, filled, types, meta) {
+    const set = {
       no: no,
       ids: ids,
       points: points,
@@ -195,22 +216,38 @@
       lastAt: 0,
       exam: null
     };
+    if (meta) {
+      set.config = meta.config;
+      set.durationMin = meta.durationMin;
+      set.passPct = meta.passPct;
+    }
+    return set;
   }
 
   /* 生成整套试卷：套数取各题型能出的最多套数；题量充足的题型各套之间不重复，
      题量不足的题型先把所有题均匀分到各套，再用错频最高的题补齐每套题量；
      最后剩余的零散题单独凑成一套，缺的同样用错频最高的题补 */
-  function buildPlan(config, durationMin, passPct) {
+  function buildPlan(config, durationMin, passPct, options) {
+    const opts = options || {};
+    const usedBefore = opts.used || null;
+    const startNo = Number(opts.startNo) > 0 ? Number(opts.startNo) : 1;
     const active = config.filter(function (c) { return c.count > 0 && availableOf(c.type) > 0; });
     if (!active.length) return null;
     const pools = {};
-    active.forEach(function (c) { pools[c.type] = App.shuffle(poolOf(c.type)); });
+    active.forEach(function (c) {
+      const all = App.shuffle(poolOf(c.type));
+      pools[c.type] = usedBefore
+        ? all.filter(function (q) { return !usedBefore[q.id]; })
+        : all;
+    });
 
     let full = 0;
     active.forEach(function (c) {
       full = Math.max(full, Math.floor(pools[c.type].length / c.count));
     });
 
+    const meta = { config: config, durationMin: durationMin, passPct: passPct };
+    let nextNo = startNo;
     const sets = [];
     for (let i = 0; i < full; i++) {
       const ids = [];
@@ -248,7 +285,7 @@
           types[q.id] = c.type;
         });
       });
-      sets.push(makeSet(sets.length + 1, ids, points, filled, types));
+      sets.push(makeSet(nextNo++, ids, points, filled, types, meta));
     }
 
     const leftover = {};
@@ -258,7 +295,7 @@
       leftoverN += leftover[c.type].length;
     });
 
-    /* 还有零散题，或题量连一套都凑不够：用错频高的题补齐 */
+    /* 还有零散题，或没有可用的新题：用错频高的题补齐 */
     if (leftoverN > 0 || full === 0) {
       const ids = [];
       const points = {};
@@ -286,7 +323,7 @@
           types[q.id] = c.type;
         });
       });
-      if (ids.length) sets.push(makeSet(sets.length + 1, ids, points, filled, types));
+      if (ids.length) sets.push(makeSet(nextNo++, ids, points, filled, types, meta));
     }
 
     return {
@@ -575,9 +612,9 @@
   function lastConfig(type) {
     const avail = availableOf(type);
     const p = papersOf();
-    const source = (S.exam && Array.isArray(S.exam.config))
-      ? S.exam.config
-      : (p && Array.isArray(p.config) ? p.config : null);
+    const source = (p && Array.isArray(p.config))
+      ? p.config
+      : (S.exam && Array.isArray(S.exam.config) ? S.exam.config : null);
     if (source) {
       const c = source.find(function (x) { return x.type === type; });
       if (c && c.count != null) {
@@ -592,16 +629,18 @@
 
   function lastDuration() {
     const p = papersOf();
+    if (p && Number(p.durationMin) > 0) return Math.round(p.durationMin);
     const v = S.exam && Number(S.exam.durationMin);
     if (v > 0) return Math.round(v);
-    return p && Number(p.durationMin) > 0 ? Math.round(p.durationMin) : DEFAULT_DURATION;
+    return DEFAULT_DURATION;
   }
 
   function lastPass() {
     const p = papersOf();
+    if (p && Number(p.passPct) > 0) return Math.round(p.passPct);
     const v = S.exam && Number(S.exam.passPct);
     if (v > 0) return Math.round(v);
-    return p && Number(p.passPct) > 0 ? Math.round(p.passPct) : DEFAULT_PASS;
+    return DEFAULT_PASS;
   }
 
   function readExamForm() {
@@ -670,6 +709,9 @@
     const points = {};
     ids.forEach(function (id) { points[id] = set.points[id] || 0; });
     const now = Date.now();
+    const cfg = Array.isArray(set.config) ? set.config : p.config;
+    const durationMin = Number(set.durationMin) > 0 ? Number(set.durationMin) : p.durationMin;
+    const passPct = Number(set.passPct) > 0 ? Number(set.passPct) : p.passPct;
     S.examViewSet = null;
     S.exam = {
       id: 'e_' + now.toString(36) + Math.random().toString(36).slice(2, 5),
@@ -679,10 +721,10 @@
       status: 'running',
       createdAt: now,
       startedAt: now,
-      endsAt: now + p.durationMin * 60000,
-      durationMin: p.durationMin,
-      passPct: p.passPct,
-      config: p.config,
+      endsAt: now + durationMin * 60000,
+      durationMin: durationMin,
+      passPct: passPct,
+      config: cfg,
       ids: ids,
       points: points,
       answers: {},
@@ -735,11 +777,18 @@
     if (pass > 0 && total > 0) html += ' · 及格 <b>' + Math.ceil(total * pass / 100) + '</b> 分';
     let sub = '';
     if (n > 0) {
-      const est = planEstimate(cfg);
+      const p = papersOf();
+      const used = p ? usedIdsOf(p) : null;
+      const est = planEstimate(cfg, used);
       if (est.sets > 0) {
-        sub = '可生成 <b>' + est.sets + '</b> 套完整卷';
-        if (est.leftover > 0) sub += '，剩余 <b>' + est.leftover + '</b> 道零散题再凑 1 套（共 <b>' + (est.sets + 1) + '</b> 套）';
+        sub = (p ? '本次可新增 <b>' : '可生成 <b>') + est.sets + '</b> 套完整卷';
+        if (est.leftover > 0) sub += '，剩余 <b>' + est.leftover + '</b> 道零散题再凑 1 套（' + (p ? '共新增 ' : '共 ') + '<b>' + (est.sets + 1) + '</b> 套）';
+        if (p) sub += '，保留原有 <b>' + p.sets.length + '</b> 套';
         if (est.short) sub += '；题量不足的题型会重复用错频高的题补齐每套';
+      } else if (p && est.fresh === 0) {
+        sub = '现有试卷已覆盖全部题目，本次将用错频最高的题新增 <b>1</b> 套卷（保留原有 <b>' + p.sets.length + '</b> 套）';
+      } else if (p) {
+        sub = '剩余题目不足一套，本次将用错频最高的题新增 <b>1</b> 套卷（保留原有 <b>' + p.sets.length + '</b> 套）';
       } else {
         sub = '题量不足一套，将用错频最高的题凑 <b>1</b> 套卷';
       }
@@ -785,9 +834,9 @@
     }).join('');
     return '<div class="card papers-card">' +
       '<div class="papers-head"><div class="grow"><b>试卷列表</b><small>共 ' + p.sets.length + ' 套 · 已完成 ' + doneN + ' 套</small></div>' +
-      '<button class="btn sm ghost" data-act="generatePapers">重新生成</button></div>' +
+      '<button class="btn sm ghost" data-act="generatePapers">增加试卷</button></div>' +
       '<div class="papers-list">' + rows + '</div>' +
-      '<p class="papers-note">套数按各题型能出的最多套数计算；题量充足的题型完整卷之间不重复出题，题量不足的题型会重复用错频高的题补齐每套，最后的零散题单独凑成一套。每套卷的成绩和错题单独保存，可以只重做某一套的错题。</p>' +
+      '<p class="papers-note">套数按各题型能出的最多套数计算；题量充足的题型完整卷之间不重复出题，题量不足的题型会重复用错频高的题补齐每套，最后的零散题单独凑成一套。再次生成会在现有试卷后追加新试卷，优先使用尚未出过的题，原有成绩和错题都会保留。</p>' +
       '</div>';
   }
 
@@ -824,7 +873,7 @@
     return '<div class="page exam-setup">' + App.subhead('模拟考试', esc(bank.name)) +
       lastCard +
       papersCard() +
-      '<p class="muted" style="font-size:12.5px;line-height:1.8;margin:4px 2px 10px">按题型填写每套卷的题量和分值，系统会按各题型能出的最多套数自动拆成多套试卷，并显示能出几套；题量充足的题型各套之间不重复，题量不足的题型先保证每题至少出现一次，再用错频（错得多的）题补齐每套；最后剩下的零散题会再凑成一套。修改设置后需要重新生成。</p>' +
+      '<p class="muted" style="font-size:12.5px;line-height:1.8;margin:4px 2px 10px">按题型填写每套卷的题量和分值，系统会按各题型能出的最多套数自动拆成多套试卷，并显示能出几套；题量充足的题型各套之间不重复，题量不足的题型先保证每题至少出现一次，再用错频（错得多的）题补齐每套；最后剩下的零散题会再凑成一套。再次生成会在已有试卷后追加新试卷，保留原有成绩和错题。</p>' +
       mergeHint +
       '<div class="card" style="padding:4px 18px">' + rows + '</div>' +
       '<div class="exam-total" id="exam-summary"></div>' +
@@ -837,6 +886,7 @@
       '<div class="card exam-rules">' +
       '<b><svg class="ico" style="width:16px;height:16px;vertical-align:-3px"><use href="#i-info"></use></svg> 考试规则</b>' +
       '<p>· 试卷按各题型能出的最多套数自动拆分，题量充足的题型不重复出题，题量不足的用错频高的题补齐；</p>' +
+      '<p>· 再次生成会在现有试卷后追加新卷，优先使用尚未出过的题，原有成绩和错题会保留；</p>' +
       '<p>· 开考后进入全屏，右上角显示倒计时和交卷按钮；</p>' +
       '<p>· 切换页面、应用或退出全屏：第 1 次提醒，第 2 次自动交卷；</p>' +
       '<p>· 考试中会拦截复制、右键和常用快捷键；</p>' +
@@ -845,7 +895,7 @@
       '<p>· 每套卷的成绩和错题单独保存，考完可以重做本套错题；</p>' +
       '<p>· iPhone Safari 不支持网页强制全屏，仍可考试，但无法锁定全屏。</p>' +
       '</div>' +
-      '<button class="btn primary block lg" data-act="generatePapers" style="margin-top:14px"><svg class="ico"><use href="#i-play"></use></svg>' + (papersOf() ? '重新生成试卷' : '生成试卷') + '</button>' +
+      '<button class="btn primary block lg" data-act="generatePapers" style="margin-top:14px"><svg class="ico"><use href="#i-play"></use></svg>' + (papersOf() ? '继续生成试卷' : '生成试卷') + '</button>' +
       '</div>';
   };
 
@@ -1019,13 +1069,43 @@
   A.generatePapers = function () {
     const f = readExamForm();
     if (!f) return;
-    const est = planEstimate(f.config);
-    if (!est.sets && !est.leftover) { App.toast('当前题量不足，无法生成试卷'); return; }
     const existing = papersOf();
-    const hasRecords = !!(S.exam && S.exam.result) || !!(existing && existing.sets.some(function (s) {
-      return s.status === 'done' || (s.wrongIds && s.wrongIds.length) || s.attempts;
-    }));
+    const hasExisting = !!(existing && existing.sets.length);
+    if (!hasExisting) {
+      const est = planEstimate(f.config);
+      if (!est.sets && !est.leftover) { App.toast('当前题量不足，无法生成试卷'); return; }
+    }
     const go = function () {
+      const old = papersOf();
+      if (old && old.sets.length) {
+        /* 追加模式：保留原有试卷和记录，新试卷接着编号，优先用尚未出过的题 */
+        const oldCount = old.sets.length;
+        const prevConfig = Array.isArray(old.config) ? old.config : f.config;
+        const prevDuration = Number(old.durationMin) > 0 ? Number(old.durationMin) : f.duration;
+        const prevPass = Number(old.passPct) > 0 ? Number(old.passPct) : f.passPct;
+        old.sets.forEach(function (s) {
+          if (!Array.isArray(s.config)) s.config = prevConfig;
+          if (!(Number(s.durationMin) > 0)) s.durationMin = prevDuration;
+          if (!(Number(s.passPct) > 0)) s.passPct = prevPass;
+        });
+        const used = usedIdsOf(old);
+        const startNo = old.sets.reduce(function (m, s) {
+          return Math.max(m, Number(s.no) || 0);
+        }, 0) + 1;
+        const add = buildPlan(f.config, f.duration, f.passPct, { used: used, startNo: startNo });
+        if (!add || !add.sets.length) { App.toast('生成失败，请检查题库'); return; }
+        old.sets = old.sets.concat(add.sets);
+        old.config = f.config;
+        old.durationMin = f.duration;
+        old.passPct = f.passPct;
+        old.updatedAt = Date.now();
+        S.papers = old;
+        S.examViewSet = null;
+        savePapers();
+        App.render();
+        App.toast('已保留原有 ' + oldCount + ' 套，新增 ' + add.sets.length + ' 套，共 ' + old.sets.length + ' 套', 3600);
+        return;
+      }
       const plan = buildPlan(f.config, f.duration, f.passPct);
       if (!plan || !plan.sets.length) { App.toast('生成失败，请检查题库'); return; }
       S.papers = plan;
@@ -1039,12 +1119,11 @@
       App.render();
       App.toast('已生成 ' + plan.sets.length + ' 套试卷', 3200);
     };
-    if (hasRecords) {
+    if (hasExisting) {
       App.confirmModal({
-        title: '重新生成试卷',
-        message: '已保存的考试记录（各套成绩、错题）会被清除，确定重新生成吗？',
-        confirmText: '重新生成',
-        danger: true
+        title: '继续生成试卷',
+        message: '将在原有 ' + existing.sets.length + ' 套试卷后追加新试卷，优先使用尚未出过的题；原有成绩、错题和重做记录都会保留。确定继续生成吗？',
+        confirmText: '追加生成'
       }, go);
     } else {
       go();
