@@ -19,7 +19,7 @@
   function cleanText(s) {
     s = str(s).replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ');
     s = s.replace(/[ \t]{2,}/g, ' ');
-    s = s.replace(/(?<=[\u4e00-\u9fff])[ \t]+(?=[\u4e00-\u9fff])/g, '');
+    s = s.replace(/([\u4e00-\u9fff])[ \t]+(?=[\u4e00-\u9fff])/g, '$1');
     s = s.replace(/[ \t]*\n[ \t]*/g, '\n').replace(/\n{2,}/g, '\n');
     return s.trim();
   }
@@ -1714,8 +1714,41 @@
 
   /* ========================= XLS / XLSX / XLSM / XLSB / ODS ========================= */
 
+  /* Excel 组件体积较大，改为真正需要导入表格时再加载，手机首屏更快 */
+  let xlsxPromise = null;
+  function ensureXlsx() {
+    if (global.XLSX && typeof global.XLSX.read === 'function') return Promise.resolve(global.XLSX);
+    if (xlsxPromise) return xlsxPromise;
+    xlsxPromise = new Promise(function (resolve, reject) {
+      const s = document.createElement('script');
+      s.src = 'vendor/xlsx.full.min.js';
+      s.async = true;
+      s.dataset.xsLazy = 'xlsx';
+      s.onload = function () {
+        if (global.XLSX && typeof global.XLSX.read === 'function') {
+          resolve(global.XLSX);
+        } else {
+          xlsxPromise = null;
+          reject(new Error('Excel 解析组件加载失败，请检查网络后重试'));
+        }
+      };
+      s.onerror = function () {
+        xlsxPromise = null;
+        try { s.remove(); } catch (e) { /* ignore */ }
+        reject(new Error('Excel 解析组件加载失败，请检查网络后重试'));
+      };
+      document.head.appendChild(s);
+    });
+    return xlsxPromise;
+  }
+
   async function readSpreadsheet(buffer, onProgress) {
-    const X = global.XLSX;
+    let X = global.XLSX;
+    if (!X || typeof X.read !== 'function') {
+      try { X = await ensureXlsx(); } catch (e) {
+        throw new Error(e.message || 'Excel 解析组件加载失败，请检查网络后重试');
+      }
+    }
     if (!X || typeof X.read !== 'function') {
       throw new Error('Excel 解析组件没有加载，请刷新页面后重试');
     }

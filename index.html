@@ -2,7 +2,7 @@
 <html lang="zh-CN" data-theme="light">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="theme-color" content="#245ee8">
   <meta name="description" content="肖题拾光 —— 导入题库，答题模式与背题模式双模式学习，自动整理题目与详细解析。">
   <title>肖题拾光</title>
@@ -12,7 +12,27 @@
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="肖题拾光">
-  <link rel="stylesheet" href="css/app.css?v=64">
+  <style>
+    /* 首屏加载占位与加载失败兜底：脚本还没跑起来时也不会是一片空白 */
+    .boot-splash { position: fixed; top: 0; right: 0; bottom: 0; left: 0; inset: 0; z-index: 400; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 30px 24px; padding-bottom: calc(30px + env(safe-area-inset-bottom, 0px)); background: #f4f6fb; color: #172033; text-align: center; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; }
+    .boot-splash img { width: 68px; height: 68px; border-radius: 20px; box-shadow: 0 10px 24px rgba(240, 136, 78, 0.32); display: block; }
+    .boot-splash b { font-size: 20px; letter-spacing: 1px; }
+    .boot-splash span { font-size: 13px; color: #66718a; line-height: 1.7; }
+    .boot-spin { width: 22px; height: 22px; margin-top: 6px; border-radius: 50%; border: 3px solid #dfe5f2; border-top-color: #245ee8; animation: bootSpin 0.8s linear infinite; }
+    @keyframes bootSpin { to { transform: rotate(360deg); } }
+    .boot-error { position: fixed; top: 0; right: 0; bottom: 0; left: 0; inset: 0; z-index: 400; display: flex; align-items: center; justify-content: center; padding: 24px 18px; padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); background: #f4f6fb; color: #172033; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; }
+    .boot-error-card { width: 100%; max-width: 380px; background: #fff; border-radius: 22px; padding: 26px 22px 22px; text-align: center; box-shadow: 0 18px 44px rgba(23, 42, 84, 0.13); }
+    .boot-error-card img { width: 58px; height: 58px; border-radius: 17px; margin: 0 auto 12px; display: block; }
+    .boot-error-card h3 { margin: 0 0 8px; font-size: 18px; }
+    .boot-error-card p { margin: 0 0 6px; font-size: 13px; line-height: 1.75; color: #55617a; }
+    .boot-error-card .boot-actions { display: flex; flex-direction: column; gap: 10px; margin-top: 18px; }
+    .boot-error-card button { width: 100%; border: 0; border-radius: 13px; padding: 13px 16px; font-size: 15px; font-weight: 600; cursor: pointer; font-family: inherit; touch-action: manipulation; }
+    .boot-error-card button.reload { background: #245ee8; color: #fff; }
+    .boot-error-card button.repair { background: #eaf1ff; color: #245ee8; }
+    .boot-error-card button:disabled { opacity: 0.6; }
+    .boot-error-card .boot-detail { margin-top: 12px; font-size: 11.5px; color: #8893a8; line-height: 1.6; word-break: break-word; }
+  </style>
+  <link rel="stylesheet" href="css/app.css?v=65">
 </head>
 <body>
   <svg xmlns="http://www.w3.org/2000/svg" class="sprite" aria-hidden="true">
@@ -53,7 +73,14 @@
     <symbol id="i-send" viewBox="0 0 24 24"><path d="m22 2-7 20-4-9-9-4z"/><path d="M22 2 11 13"/></symbol>
   </svg>
 
-  <div id="app" class="app" role="main"></div>
+  <div id="app" class="app" role="main">
+    <div class="boot-splash" id="boot-splash" aria-live="polite">
+      <img src="icons/brand-mark.png?v=65" alt="">
+      <b>肖题拾光</b>
+      <span>正在加载题库与学习记录…</span>
+      <i class="boot-spin" aria-hidden="true"></i>
+    </div>
+  </div>
 
   <nav class="tabbar" id="tabbar" aria-label="主导航">
     <a href="#/home" data-tab="home"><svg class="ico"><use href="#i-home"></use></svg><span>首页</span></a>
@@ -81,17 +108,106 @@
 
   <noscript><div class="noscript">请启用 JavaScript 后使用「肖题拾光」。</div></noscript>
 
-  <script src="js/db.js?v=64"></script>
-  <script src="vendor/xlsx.full.min.js?v=64"></script>
-  <script src="js/legacy.js?v=64"></script>
-  <script src="js/parser.js?v=64"></script>
-  <script src="js/ocr.js?v=64"></script>
-  <script src="js/sample.js?v=64"></script>
-  <script src="js/app.js?v=64"></script>
-  <script src="js/ai.js?v=64"></script>
-  <script src="js/practice.js?v=64"></script>
-  <script src="js/guess.js?v=64"></script>
-  <script src="js/exam.js?v=64"></script>
-  <script src="js/import.js?v=64"></script>
+  <script>
+  /* 启动兜底：脚本加载失败、启动报错或长时间停在加载页时，给出可操作提示而不是空白页。
+     必须放在业务脚本之前，才能捕获它们加载失败的 error 事件。
+     清理缓存只清 Service Worker 与 Cache Storage，不会删除 IndexedDB 里的题库和学习记录。 */
+  (function () {
+    'use strict';
+    var shown = false;
+    function isBooted() {
+      return !!(window.__xsBooted && window.XS && window.XS.App && window.XS.App.state && window.XS.App.state.ready);
+    }
+    function esc(s) {
+      return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+      });
+    }
+    function repair() {
+      var done = function () {
+        location.replace(location.pathname + '?v=' + Date.now() + (location.hash || ''));
+      };
+      try {
+        var jobs = [];
+        if ('serviceWorker' in navigator && navigator.serviceWorker.getRegistrations) {
+          jobs.push(navigator.serviceWorker.getRegistrations().then(function (regs) {
+            return Promise.all(regs.map(function (r) { return r.unregister(); }));
+          }).catch(function () {}));
+        }
+        if (window.caches && caches.keys) {
+          jobs.push(caches.keys().then(function (keys) {
+            return Promise.all(keys.map(function (k) { return caches.delete(k); }));
+          }).catch(function () {}));
+        }
+        Promise.all(jobs).then(done, done);
+      } catch (e) { done(); }
+    }
+    function show(opts) {
+      if (isBooted() || shown) return;
+      var app = document.getElementById('app');
+      if (!app) return;
+      shown = true;
+      var slow = !!(opts && opts.slow);
+      var detail = opts && opts.detail ? String(opts.detail) : '';
+      app.innerHTML =
+        '<div class="boot-error" id="boot-error" role="alert">' +
+          '<div class="boot-error-card">' +
+            '<img src="icons/brand-mark.png?v=65" alt="">' +
+            '<h3>' + (slow ? '还在加载中…' : '页面没有加载出来') + '</h3>' +
+            '<p>' + (slow
+              ? '网络较慢或题库较大，可以稍等片刻；如果一直停在这里，点下面按钮重试。'
+              : '可能是网络不稳定或离线缓存异常。重试不会删除本机的题库、错题和学习记录。') + '</p>' +
+            '<div class="boot-actions">' +
+              '<button type="button" class="reload" id="boot-reload">重新加载</button>' +
+              '<button type="button" class="repair" id="boot-repair">清理缓存并修复（不删题库）</button>' +
+            '</div>' +
+            (detail ? '<div class="boot-detail">错误信息：' + esc(detail).slice(0, 260) + '</div>' : '') +
+          '</div>' +
+        '</div>';
+      var r = document.getElementById('boot-reload');
+      var f = document.getElementById('boot-repair');
+      if (r) r.addEventListener('click', function () { location.reload(); });
+      if (f) f.addEventListener('click', function () {
+        f.disabled = true;
+        f.textContent = '正在清理缓存…';
+        repair();
+      });
+    }
+    window.__xsBootShow = show;
+    window.addEventListener('error', function (e) {
+      if (isBooted()) return;
+      var t = e && e.target;
+      if (t && t.tagName === 'SCRIPT') {
+        show({ detail: '脚本加载失败：' + (t.getAttribute('src') || '未知文件') });
+        return;
+      }
+      if (e && e.message) show({ detail: e.message });
+    }, true);
+    window.addEventListener('unhandledrejection', function (e) {
+      if (isBooted()) return;
+      var r = e && e.reason;
+      show({ detail: (r && (r.message || r)) || '初始化失败' });
+    });
+    function arm() {
+      setTimeout(function () {
+        if (!isBooted()) show({ slow: true });
+      }, 9000);
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', arm);
+    else arm();
+  })();
+  </script>
+
+  <script src="js/db.js?v=65"></script>
+  <script src="js/legacy.js?v=65"></script>
+  <script src="js/parser.js?v=65"></script>
+  <script src="js/ocr.js?v=65"></script>
+  <script src="js/sample.js?v=65"></script>
+  <script src="js/app.js?v=65"></script>
+  <script src="js/ai.js?v=65"></script>
+  <script src="js/practice.js?v=65"></script>
+  <script src="js/guess.js?v=65"></script>
+  <script src="js/exam.js?v=65"></script>
+  <script src="js/import.js?v=65"></script>
 </body>
 </html>

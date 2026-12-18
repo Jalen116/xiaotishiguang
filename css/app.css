@@ -1281,3 +1281,44 @@ html:fullscreen .exam-fs-tip { display: none; }
   .ai-chat { height: min(82vh, 760px); }
   .ai-msg { max-width: 92%; }
 }
+
+/* ============ 手机适配与兼容性（不改变原有流程与风格） ============ */
+:root { --safe-top: env(safe-area-inset-top, 0px); }
+/* 全面屏 / 刘海屏：避免顶栏和练习页标题被状态栏遮挡 */
+body { padding-top: var(--safe-top); }
+.topbar { top: var(--safe-top); }
+.exam-head { top: var(--safe-top); }
+
+/* iOS 输入框字号小于 16px 时聚焦会自动放大页面，统一到 16px 防止页面跳动 */
+@media (max-width: 640px) {
+  input, textarea, select { font-size: 16px !important; }
+  .exam-input { width: 72px; }
+}
+
+/* 触屏设备：给主要操作更大的点击区域，桌面端不变 */
+@media (pointer: coarse) {
+  .btn { min-height: 44px; }
+  .btn.sm { min-height: 34px; }
+  .q-tools .icon-btn { width: 42px; height: 42px; }
+  .p-head .icon-btn, .subhead .icon-btn, .topbar .icon-btn { min-width: 40px; min-height: 40px; }
+  .sheet-item { padding: 15px 12px; }
+  .ans-cell { min-height: 40px; }
+  .opt { padding-top: 14px; padding-bottom: 14px; }
+  .folder-chip { padding: 9px 13px; }
+  .tabbar a { padding-top: 7px; padding-bottom: 5px; }
+}
+
+/* 弹窗与浮层在移动端滚动更顺滑，避免滚动穿透到背后页面 */
+.modal { overscroll-behavior: contain; }
+.papers-list, .batch-summary, .merge-list, .guess-table-wrap, .ai-msgs, .sheet-list { -webkit-overflow-scrolling: touch; }
+
+/* 移动端浏览器地址栏收起/展开时，弹窗高度按动态视口计算，避免底部按钮被遮住 */
+@supports (height: 100dvh) {
+  .modal { max-height: 86dvh; }
+  .ai-chat { max-height: 88dvh; }
+}
+@media (max-width: 560px) {
+  @supports (height: 100dvh) {
+    .modal { max-height: 88dvh; }
+  }
+}
